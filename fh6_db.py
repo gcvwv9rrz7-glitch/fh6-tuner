@@ -6,7 +6,7 @@ fh6_db.py — FH6 车辆物理数据库查询模块 (fh6_db.sqlite)
 包含: 651 台车的真实参数 + 全部改装等级的滑块范围。
 
 用法:
-    db = Fh6DB(r"C:\tuning\fh6_db.sqlite")
+    db = Fh6DB("fh6_db.sqlite")           # 数据库文件路径 (任意位置)
     cars = db.search("M4")                 # 按车名搜索
     car = db.load_car(4199)                # 车辆参数 (自动换算单位)
     ranges = db.load_ranges(4199)          # 原厂滑块范围
@@ -59,11 +59,19 @@ class Fh6DB:
 
     # ── 车辆搜索 ──────────────────────────────────────────────
     def search(self, keyword, limit=50):
-        kw = f"%{keyword}%"
-        rows = self.conn.execute(
-            "SELECT Id, MediaName, MakeName FROM Data_Car WHERE MediaName LIKE ? OR MakeName LIKE ? ORDER BY Id LIMIT ?",
-            (kw, kw, limit)).fetchall()
-        return [(r["Id"], r["MediaName"]) for r in rows]
+        """按空格分词搜索: 每个词都需匹配 (如 'eclipse gsx' → Eclipse + GSX)"""
+        terms = [t for t in keyword.strip().split() if t]
+        if not terms:
+            return []
+        rows = self.conn.execute("SELECT Id, MediaName, MakeName FROM Data_Car").fetchall()
+        out = []
+        for r in rows:
+            hay = f"{r['MediaName']} {r['MakeName']}".lower()
+            if all(t.lower() in hay for t in terms):
+                out.append((r["Id"], r["MediaName"]))
+            if len(out) >= limit:
+                break
+        return out
 
     # ── 车辆参数 (单位已换算) ─────────────────────────────────
     def load_car(self, car_id):
@@ -418,7 +426,8 @@ class Fh6DB:
 
 if __name__ == "__main__":
     import sys
-    path = sys.argv[1] if len(sys.argv) > 1 else r"C:\tuning\fh6_db.sqlite"
+    import os
+    path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "fh6_db.sqlite")
     db = Fh6DB(path)
     kw = sys.argv[2] if len(sys.argv) > 2 else "M4"
     print(f"搜索 \"{kw}\":")
