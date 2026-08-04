@@ -1,0 +1,443 @@
+[
+ {
+  "id": 0,
+  "hash": "0x70f70e13",
+  "name": "狂热跑车",
+  "wheelbase": 2450,
+  "front_track": 1530,
+  "rear_track": 1530,
+  "hidden": false
+ },
+ {
+  "id": 1,
+  "hash": "0x7b8711b8",
+  "name": "世界经典车",
+  "wheelbase": 2700,
+  "front_track": 1580,
+  "rear_track": 1580,
+  "hidden": true
+ },
+ {
+  "id": 2,
+  "hash": "0x7b871138",
+  "name": "现代超级跑车",
+  "wheelbase": 2650,
+  "front_track": 1640,
+  "rear_track": 1640,
+  "hidden": false
+ },
+ {
+  "id": 3,
+  "hash": "0x7b8710b8",
+  "name": "复古超级跑车",
+  "wheelbase": 2500,
+  "front_track": 1580,
+  "rear_track": 1580,
+  "hidden": false
+ },
+ {
+  "id": 4,
+  "hash": "0x7b871038",
+  "name": "顶级超跑",
+  "wheelbase": 2700,
+  "front_track": 1660,
+  "rear_track": 1660,
+  "hidden": false
+ },
+ {
+  "id": 5,
+  "hash": "0x7b8713b8",
+  "name": "复古超级轿车",
+  "wheelbase": 2750,
+  "front_track": 1560,
+  "rear_track": 1560,
+  "hidden": false
+ },
+ {
+  "id": 6,
+  "hash": "0x7b8712b8",
+  "name": "多功能英雄车",
+  "wheelbase": 2850,
+  "front_track": 1620,
+  "rear_track": 1620,
+  "hidden": false
+ },
+ {
+  "id": 7,
+  "hash": "0x7b871238",
+  "name": "复古跑车",
+  "wheelbase": 2450,
+  "front_track": 1540,
+  "rear_track": 1540,
+  "hidden": false
+ },
+ {
+  "id": 8,
+  "hash": "0x7b8715b8",
+  "name": "现代跑车",
+  "wheelbase": 2550,
+  "front_track": 1580,
+  "rear_track": 1580,
+  "hidden": false
+ },
+ {
+  "id": 9,
+  "hash": "0x7b871538",
+  "name": "现代超级轿车",
+  "wheelbase": 2800,
+  "front_track": 1600,
+  "rear_track": 1600,
+  "hidden": false
+ },
+ {
+  "id": 10,
+  "hash": "0x70f70f93",
+  "name": "GT 赛车",
+  "wheelbase": 2700,
+  "front_track": 1620,
+  "rear_track": 1620,
+  "hidden": false
+ },
+ {
+  "id": 11,
+  "hash": "0x7b87d1b8",
+  "name": "经典赛车",
+  "wheelbase": 2400,
+  "front_track": 1500,
+  "rear_track": 1500,
+  "hidden": false
+ },
+ {
+  "id": 12,
+  "hash": "0x7b87d138",
+  "name": "狂热跑车",
+  "wheelbase": 2450,
+  "front_track": 1530,
+  "rear_track": 1530,
+  "hidden": false
+ },
+ {
+  "id": 13,
+  "hash": "0x7b87d0b8",
+  "name": "稀有经典车",
+  "wheelbase": 2550,
+  "front_track": 1550,
+  "rear_track": 1550,
+  "hidden": false
+ },
+ {
+  "id": 14,
+  "hash": "0x7b87d038",
+  "name": "高性能掀背车",
+  "wheelbase": 2600,
+  "front_track": 1540,
+  "rear_track": 1540,
+  "hidden": false
+ },
+ {
+  "id": 15,
+  "hash": "0x7b87d3b8",
+  "name": "复古高性能掀背车",
+  "wheelbase": 2480,
+  "front_track": 1510,
+  "rear_track": 1510,
+  "hidden": false
+ },
+ {
+  "id": 16,
+  "hash": "0x7b87d338",
+  "name": "超高性能掀背车",
+  "wheelbase": 2620,
+  "front_track": 1550,
+  "rear_track": 1550,
+  "hidden": false
+ },
+ {
+  "id": 17,
+  "hash": "0x7b87d2b8",
+  "name": "极限赛道玩具",
+  "wheelbase": 2300,
+  "front_track": 1500,
+  "rear_track": 1500,
+  "hidden": false
+ },
+ {
+  "id": 18,
+  "hash": "0x7b87d5b8",
+  "name": "经典肌肉车",
+  "wheelbase": 2800,
+  "front_track": 1550,
+  "rear_track": 1550,
+  "hidden": false
+ },
+ {
+  "id": 19,
+  "hash": "0x7b87d538",
+  "name": "改装车和特制车",
+  "wheelbase": 2650,
+  "front_track": 1580,
+  "rear_track": 1580,
+  "hidden": false
+ },
+ {
+  "id": 20,
+  "hash": "0x70f70f13",
+  "name": "高性能掀背车",
+  "wheelbase": 2600,
+  "front_track": 1540,
+  "rear_track": 1540,
+  "hidden": false
+ },
+ {
+  "id": 21,
+  "hash": "0x7b8791b8",
+  "name": "复古肌肉车",
+  "wheelbase": 2780,
+  "front_track": 1540,
+  "rear_track": 1540,
+  "hidden": false
+ },
+ {
+  "id": 22,
+  "hash": "0x7b879138",
+  "name": "现代肌肉车",
+  "wheelbase": 2850,
+  "front_track": 1600,
+  "rear_track": 1600,
+  "hidden": false
+ },
+ {
+  "id": 23,
+  "hash": "0x7b8790b8",
+  "name": "复古拉力赛车",
+  "wheelbase": 2500,
+  "front_track": 1520,
+  "rear_track": 1520,
+  "hidden": false
+ },
+ {
+  "id": 24,
+  "hash": "0x7b879038",
+  "name": "经典拉力赛车",
+  "wheelbase": 2520,
+  "front_track": 1520,
+  "rear_track": 1520,
+  "hidden": false
+ },
+ {
+  "id": 25,
+  "hash": "0x7b8793b8",
+  "name": "拉力赛怪物",
+  "wheelbase": 2600,
+  "front_track": 1580,
+  "rear_track": 1580,
+  "hidden": false
+ },
+ {
+  "id": 26,
+  "hash": "0x7b879338",
+  "name": "现代拉力赛车",
+  "wheelbase": 2600,
+  "front_track": 1560,
+  "rear_track": 1560,
+  "hidden": false
+ },
+ {
+  "id": 27,
+  "hash": "0x7b8792b8",
+  "name": "GT 赛车",
+  "wheelbase": 2700,
+  "front_track": 1620,
+  "rear_track": 1620,
+  "hidden": false
+ },
+ {
+  "id": 28,
+  "hash": "0x7b879238",
+  "name": "超级豪华旅行车",
+  "wheelbase": 2900,
+  "front_track": 1620,
+  "rear_track": 1620,
+  "hidden": false
+ },
+ {
+  "id": 29,
+  "hash": "0x7b8795b8",
+  "name": "无限制越野车",
+  "wheelbase": 2700,
+  "front_track": 1600,
+  "rear_track": 1600,
+  "hidden": false
+ },
+ {
+  "id": 30,
+  "hash": "0x7b879538",
+  "name": "运动型多功能英雄车",
+  "wheelbase": 2850,
+  "front_track": 1620,
+  "rear_track": 1620,
+  "hidden": false
+ },
+ {
+  "id": 31,
+  "hash": "0x70f70c93",
+  "name": "标志性拉力赛车",
+  "wheelbase": 2580,
+  "front_track": 1560,
+  "rear_track": 1560,
+  "hidden": true
+ },
+ {
+  "id": 32,
+  "hash": "0x7b8651b8",
+  "name": "越野车",
+  "wheelbase": 2550,
+  "front_track": 1560,
+  "rear_track": 1560,
+  "hidden": false
+ },
+ {
+  "id": 33,
+  "hash": "0x7b865138",
+  "name": "无限制沙滩车",
+  "wheelbase": 2300,
+  "front_track": 1550,
+  "rear_track": 1550,
+  "hidden": false
+ },
+ {
+  "id": 34,
+  "hash": "0x7b8650b8",
+  "name": "经典跑车",
+  "wheelbase": 2400,
+  "front_track": 1500,
+  "rear_track": 1500,
+  "hidden": false
+ },
+ {
+  "id": 35,
+  "hash": "0x7b865038",
+  "name": "赛道玩具",
+  "wheelbase": 2350,
+  "front_track": 1500,
+  "rear_track": 1500,
+  "hidden": false
+ },
+ {
+  "id": 36,
+  "hash": "0x7b8653b8",
+  "name": "老式赛车",
+  "wheelbase": 2400,
+  "front_track": 1480,
+  "rear_track": 1480,
+  "hidden": true
+ },
+ {
+  "id": 37,
+  "hash": "0x7b865338",
+  "name": "卡车",
+  "wheelbase": 3300,
+  "front_track": 1700,
+  "rear_track": 1700,
+  "hidden": true
+ },
+ {
+  "id": 38,
+  "hash": "0x7b8652b8",
+  "name": "沙滩车",
+  "wheelbase": 2300,
+  "front_track": 1560,
+  "rear_track": 1560,
+  "hidden": false
+ },
+ {
+  "id": 39,
+  "hash": "0x7b865238",
+  "name": "漂移赛车",
+  "wheelbase": 2700,
+  "front_track": 1580,
+  "rear_track": 1580,
+  "hidden": false
+ },
+ {
+  "id": 40,
+  "hash": "0x7b8655b8",
+  "name": "皮卡和四轮驱动车",
+  "wheelbase": 3100,
+  "front_track": 1650,
+  "rear_track": 1650,
+  "hidden": false
+ },
+ {
+  "id": 41,
+  "hash": "0x7b865538",
+  "name": "多功能车",
+  "wheelbase": 2800,
+  "front_track": 1620,
+  "rear_track": 1620,
+  "hidden": false
+ },
+ {
+  "id": 42,
+  "hash": "0x70f70c13",
+  "name": "肌肉车",
+  "wheelbase": 2800,
+  "front_track": 1580,
+  "rear_track": 1580,
+  "hidden": true
+ },
+ {
+  "id": 43,
+  "hash": "0x7b8611b8",
+  "name": "家庭多用车",
+  "wheelbase": 2800,
+  "front_track": 1600,
+  "rear_track": 1600,
+  "hidden": false
+ },
+ {
+  "id": 44,
+  "hash": "0x7b861138",
+  "name": "复古赛车",
+  "wheelbase": 2400,
+  "front_track": 1500,
+  "rear_track": 1500,
+  "hidden": false
+ },
+ {
+  "id": 45,
+  "hash": "0x70f70d93",
+  "name": "越野车",
+  "wheelbase": 2550,
+  "front_track": 1560,
+  "rear_track": 1560,
+  "hidden": false
+ },
+ {
+  "id": 46,
+  "hash": "0x70f70d13",
+  "name": "轿车",
+  "wheelbase": 2800,
+  "front_track": 1580,
+  "rear_track": 1580,
+  "hidden": true
+ },
+ {
+  "id": 47,
+  "hash": "0x70f70a93",
+  "name": "跑车",
+  "wheelbase": 2600,
+  "front_track": 1600,
+  "rear_track": 1600,
+  "hidden": true
+ },
+ {
+  "id": 48,
+  "hash": "0x70f70a13",
+  "name": "超级跑车",
+  "wheelbase": 2650,
+  "front_track": 1620,
+  "rear_track": 1620,
+  "hidden": true
+ }
+]

@@ -21,7 +21,25 @@ ASPIRATION = {1: "Natural", 2: "SingleTurbo", 3: "TwinTurbo", 5: "Supercharged",
 GAME_REDLINE_SCALE = 1.108   # 游戏断油转速 = 数据红线 × 1.108 (引擎行为, 源码验证)
 RAD_TO_RPM = 60.0 / (2 * 3.141592653589793)
 DECI_KW_TO_HP = 0.1341       # SimPeakPower 单位: 0.1kW -> HP
-SPRING_DISPLAY_SCALE = 1.6667  # 游戏弹簧显示 = DB N/mm × 5/3
+SPRING_DISPLAY_SCALE = 1.6667  # 默认弹簧显示系数 (DB N/mm → 游戏值), 每车实测不同
+
+# 弹簧显示系数: 用户实测 (游戏弹簧显示 = DB N/mm × 系数)
+# 实测: E63 1.667 / Giulia 1.51 / Corvette C8 1.41 / Golf R 1.28
+SPRING_SCALE_KNOWN = {
+    3250: 1.667,   # MER_E63SAMG_18
+    2542: 1.51,    # ALF_Giulia_16
+    3369: 1.41,    # CHE_Corvette_20
+    3413: 1.28,    # VW_GolfR_19
+}
+
+def spring_display_scale(car_id=None, mass_kg=None):
+    """弹簧显示系数: 已知车用实测值, 其他用车重拟合 (实测点: 1450kg→1.28, 2048kg→1.667)"""
+    if car_id and car_id in SPRING_SCALE_KNOWN:
+        return SPRING_SCALE_KNOWN[car_id]
+    if mass_kg:
+        # 线性拟合实测点 (1450→1.28, 2048→1.667): 系数 = 0.342 + 0.000647×mass
+        return round(0.342 + 0.000647 * mass_kg, 3)
+    return SPRING_DISPLAY_SCALE
 
 # ── 改装等级 → 游戏内名称 (源码 PartDisplayNameResolver.cs 验证) ──────────
 # 悬挂/防倾杆/刹车/尾翼: Level 1=街道 2=运动 3=竞技; 悬挂另有 4=拉力 5=漂移
@@ -53,6 +71,15 @@ class Fh6DB:
             raise FileNotFoundError(f"数据库不存在: {db_path}")
         self.conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
         self.conn.row_factory = sqlite3.Row
+        # 车名映射 (游戏显示名, 与数据库同目录 car_names.json)
+        self.car_names = {}
+        names_path = os.path.join(os.path.dirname(os.path.abspath(db_path)), "car_names.json")
+        if os.path.isfile(names_path):
+            try:
+                import json as _json
+                self.car_names = _json.load(open(names_path, encoding="utf-8"))
+            except Exception:
+                pass
 
     def close(self):
         self.conn.close()
@@ -66,9 +93,11 @@ class Fh6DB:
         rows = self.conn.execute("SELECT Id, MediaName, MakeName FROM Data_Car").fetchall()
         out = []
         for r in rows:
-            hay = f"{r['MediaName']} {r['MakeName']}".lower()
+            mname = r["MediaName"]
+            gname = self.car_names.get(mname, mname)
+            hay = f"{mname} {gname} {r['MakeName']}".lower()
             if all(t.lower() in hay for t in terms):
-                out.append((r["Id"], r["MediaName"]))
+                out.append((r["Id"], mname, gname))
             if len(out) >= limit:
                 break
         return out
@@ -103,34 +132,48 @@ class Fh6DB:
             "aero_clamp_r": r["RearDownforceClampKG"] or 0,
             "game_drag_scale": r["GameDragScale"] or 1.0,
             "game_df_scale": r["GameDownforceScale"] or 1.0,
+            "body_drag": r["BodyAeroLongitudinalDrag"] or 0,
+            "traction_road": r["Traction_Road"] or 0.7,
+            "traction_offroad": r["Traction_OffRoad"] or 0.5,
+            "traction_snow": r["Traction_Snow"] or 0.4,
             "class_id": r["ClassID"],
             "pi": r["PerformanceIndex"],
         }
 
-    # ── 车身数据 (轴距/轮距, 从原厂车体) ──────────────────────
-    def load_body(self, car_id):
-        """轴距/轮距 (m→mm): List_UpgradeCarBody 原厂行 → Data_CarBody"""
-        row = self.conn.execute(
-            "SELECT CarBodyID FROM List_UpgradeCarBody WHERE Ordinal=? AND IsStock=1 LIMIT 1",
-            (car_id,)).fetchone()
-        if not row:
-            return None
+    # ── 车身数据 (轴距/轮距, 可指定车体含套件) ─────────────────
+    def list_car_bodies(self, car_id):
+        """该车可选车体: [(car_body_id, level, is_stock, price)] — 原厂 + 套件 (全库 102 车有多车体)"""
+        rows = self.conn.execute(
+            "SELECT CarBodyID, Level, IsStock, Price FROM List_UpgradeCarBody WHERE Ordinal=? ORDER BY Level",
+            (car_id,)).fetchall()
+        return [{"car_body_id": r["CarBodyID"], "level": r["Level"],
+                 "is_stock": bool(r["IsStock"]), "price": r["Price"]} for r in rows]
+
+    def load_body(self, car_id, car_body_id=None):
+        """轴距/轮距 (m→mm): 指定车体(含宽体套件) → Data_CarBody; 默认原厂"""
+        if car_body_id is None:
+            row = self.conn.execute(
+                "SELECT CarBodyID FROM List_UpgradeCarBody WHERE Ordinal=? AND IsStock=1 LIMIT 1",
+                (car_id,)).fetchone()
+            if not row:
+                return None
+            car_body_id = row["CarBodyID"]
         b = self.conn.execute(
             "SELECT Wheelbase, ModelFrontTrackOuter, ModelRearTrackOuter FROM Data_CarBody WHERE Id=?",
-            (row["CarBodyID"],)).fetchone()
+            (car_body_id,)).fetchone()
         if not b:
             return None
         return {"wheelbase_mm": round(b["Wheelbase"] * 1000, 1),
                 "front_track_mm": round(b["ModelFrontTrackOuter"] * 1000, 1),
                 "rear_track_mm": round(b["ModelRearTrackOuter"] * 1000, 1)}
 
-    # ── 车身升级 (轮距/胎宽/轮毂/扁平比) ──────────────────────
-    def load_body_upgrades(self, car_id):
-        """轮距/胎宽/轮毂/扁平比升级等级: {类别: [(level, is_stock, 名称, 值)]}"""
+    # ── 车身升级 (轮距/胎宽/轮毂, 按车体) ─────────────────────
+    def load_body_upgrades(self, car_id, car_body_id=None):
+        """轮距/胎宽/轮毂升级等级: {类别: [(level, is_stock, 名称, 值)]}; 默认原厂车体"""
         row = self.conn.execute(
             "SELECT CarBodyID FROM List_UpgradeCarBody WHERE Ordinal=? AND IsStock=1 LIMIT 1",
             (car_id,)).fetchone()
-        body_id = row["CarBodyID"] if row else None
+        body_id = car_body_id or (row["CarBodyID"] if row else None)
         out = {}
         if not body_id:
             return out
@@ -148,20 +191,32 @@ class Fh6DB:
         out["后胎宽"] = grab("List_UpgradeCarBodyTireWidthRear", "RearTireWidth")
         out["前轮毂"] = grab("List_UpgradeRimSizeFront", "FrontWheelDiameter", "Ordinal", car_id)
         out["后轮毂"] = grab("List_UpgradeRimSizeRear", "RearWheelDiameter", "Ordinal", car_id)
+        # 车体自身的轮距基准 (宽体套件轮距不同, Data_CarBody 已含)
+        out["_body_track"] = None
         # 胎宽/轮毂显示具体数值 (不写街车/赛车等名称)
         for k, unit in (("前胎宽", " mm"), ("后胎宽", " mm"), ("前轮毂", " in"), ("后轮毂", " in")):
             for it in out.get(k, []):
                 it["name"] = f"{it['value']}{unit}"
         return out
 
+    # ── 引擎 ID 解析 (TuneMaster 同逻辑: 优先 List_UpgradeEngine 原厂行) ──
+    def _resolve_engine_id(self, car_id):
+        r = self.conn.execute(
+            "SELECT EngineID FROM List_UpgradeEngine WHERE Ordinal=? AND IsStock=1 LIMIT 1",
+            (car_id,)).fetchone()
+        if r and r["EngineID"]:
+            return r["EngineID"]
+        c = self.conn.execute("SELECT EngineConfigID FROM Data_Car WHERE Id=?", (car_id,)).fetchone()
+        return c["EngineConfigID"] if c and c["EngineConfigID"] else None
+
     # ── 凸轮轴等级 (影响红线与扭矩曲线) ───────────────────────
     def load_camshafts(self, car_id):
-        c = self.conn.execute("SELECT EngineConfigID FROM Data_Car WHERE Id=?", (car_id,)).fetchone()
-        if not c or not c["EngineConfigID"]:
+        engine_id = self._resolve_engine_id(car_id)
+        if not engine_id:
             return []
         rows = self.conn.execute(
             "SELECT Id, Level, IsStock, RedlineRPM, TorqueCurveFullThrottleID, TorqueCurveMaxRPM "
-            "FROM List_UpgradeEngineCamshaft WHERE EngineID=? ORDER BY Level", (c["EngineConfigID"],)).fetchall()
+            "FROM List_UpgradeEngineCamshaft WHERE EngineID=? ORDER BY Level", (engine_id,)).fetchall()
         names = {0: "原厂凸轮轴", 1: "街道凸轮轴", 2: "运动凸轮轴", 3: "竞速凸轮轴"}
         out = []
         for r in rows:
@@ -223,10 +278,14 @@ class Fh6DB:
     # ── 引擎部件列表 (按引擎 ID 与传动 ID) ────────────────────
     ENGINE_PART_TABLES = [
         ("List_UpgradeEngineRestrictorPlate", "限流器", "EngineID", {"scale": "TorqueScale"}),
+        ("List_UpgradeEnginePistonsCompression", "活塞/压缩比", "EngineID", {"scale": "TorqueScale"}),
+        ("List_UpgradeEngineManifold", "进气歧管", "EngineID", {"scale": "TorqueScale"}),
+        ("List_UpgradeEngineOilCooling", "机油冷却", "EngineID", {"scale": "TorqueScale"}),
         ("List_UpgradeEngineCamshaft", "凸轮轴", "EngineID", {"curve": True, "redline": True}),
         ("List_UpgradeEngineValves", "气门", "EngineID", {"scale": "TorqueScale"}),
         ("List_UpgradeEngineTurboSingle", "单涡轮", "EngineID", {"dropoff": True}),
         ("List_UpgradeEngineTurboTwin", "双涡轮", "EngineID", {"dropoff": True}),
+        ("List_UpgradeEngineTurboQuad", "四涡轮", "EngineID", {"dropoff": True}),
         ("List_UpgradeEngineCSC", "机械增压", "EngineID", {"dropoff": True}),
         ("List_UpgradeEngineDSC", "离心增压", "EngineID", {"dropoff": True}),
         ("List_UpgradeEngineIntercooler", "中冷器", "EngineID", {"scale": "MaxScaleScale"}),
@@ -242,8 +301,12 @@ class Fh6DB:
 
     def load_engine_parts(self, engine_id, drivetrain_id=None):
         """该引擎可装的部件等级: {部件名: [(level, is_stock, 显示名, 数据)]}"""
+        existing = {r[0] for r in self.conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
         out = {}
         for tbl, label, key, meta in self.ENGINE_PART_TABLES:
+            if tbl not in existing:
+                continue   # 表不存在 (trim 后移除) 则跳过
             kid = engine_id if key == "EngineID" else (drivetrain_id or engine_id)
             rows = self.conn.execute(
                 f"SELECT * FROM {tbl} WHERE {key}=? ORDER BY Level", (kid,)).fetchall()
@@ -287,6 +350,59 @@ class Fh6DB:
             out.append(round(tq, 1))
         return (int(max_rpm), out)
 
+    # ── 增压方式选项 (涡轮/机械增压互斥) ─────────────────────
+    def load_boost_options(self, engine_id):
+        """该引擎可选的增压方式: [(名称, 可用)]"""
+        existing = {r[0] for r in self.conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        def has(tbl):
+            if tbl not in existing:
+                return False
+            return self.conn.execute(f"SELECT COUNT(*) FROM {tbl} WHERE EngineID=?", (engine_id,)).fetchone()[0] > 0
+        asp = self.conn.execute("SELECT AspirationID_Stock FROM Data_Engine WHERE EngineID=?", (engine_id,)).fetchone()
+        stock = {1: "自然吸气", 2: "单涡轮", 3: "双涡轮", 5: "机械增压", 8: "离心增压"}.get(
+            asp["AspirationID_Stock"] if asp else None, "自然吸气")
+        opts = [("自然吸气", True), ("单涡轮", has("List_UpgradeEngineTurboSingle")),
+                ("双涡轮", has("List_UpgradeEngineTurboTwin")),
+                ("四涡轮", has("List_UpgradeEngineTurboQuad")),
+                ("机械增压", has("List_UpgradeEngineCSC")),
+                ("离心增压", has("List_UpgradeEngineDSC"))]
+        return stock, opts
+
+    # ── 车身空力部件 (前翼/尾翼, 分开) ───────────────────────
+    def load_body_parts(self, car_id):
+        """前翼/尾翼等级: {'前翼': [...], '尾翼': [...]} (含可调标志)"""
+        out = {"前翼": [], "尾翼": []}
+        body = self.conn.execute(
+            "SELECT CarBodyID FROM List_UpgradeCarBody WHERE Ordinal=? AND IsStock=1 LIMIT 1",
+            (car_id,)).fetchone()
+        body_id = body["CarBodyID"] if body else None
+        # 前翼 (前保险杠空力)
+        rows = self.conn.execute(
+            "SELECT b.Level, b.IsStock, a.Downforce0, a.Downforce1, a.Drag0, a.Drag1 "
+            "FROM List_UpgradeCarBodyFrontBumper b JOIN List_AeroPhysics a ON a.AeroPhysicsID=b.AeroPhysicsID "
+            "WHERE b.CarBodyID=? ORDER BY b.Level", (body_id,)).fetchall()
+        for r in rows:
+            adjustable = r["Downforce1"] > 10   # 有实际下压力即可调 (用户实测: Corvette 原厂固定值可拖)
+            out["前翼"].append({"level": r["Level"], "is_stock": bool(r["IsStock"]),
+                                "name": {0: "原厂", 1: "街车版", 2: "跑车版", 3: "赛车版"}.get(
+                                    0 if r["IsStock"] else r["Level"], f"L{r['Level']}"),
+                                "adjustable": adjustable,
+                                "downforce": [r["Downforce0"], r["Downforce1"]]})
+        # 尾翼
+        rows = self.conn.execute(
+            "SELECT w.Level, w.IsStock, a.Downforce0, a.Downforce1, a.Drag0, a.Drag1 "
+            "FROM List_UpgradeRearWing w JOIN List_AeroPhysics a ON a.AeroPhysicsID=w.AeroPhysicsID "
+            "WHERE w.Ordinal=? ORDER BY w.Level", (car_id,)).fetchall()
+        for r in rows:
+            adjustable = r["Downforce1"] > 10
+            out["尾翼"].append({"level": r["Level"], "is_stock": bool(r["IsStock"]),
+                                "name": {0: "原厂", 1: "街车版", 2: "跑车版", 3: "赛车版"}.get(
+                                    0 if r["IsStock"] else r["Level"], f"L{r['Level']}"),
+                                "adjustable": adjustable,
+                                "downforce": [r["Downforce0"], r["Downforce1"]]})
+        return out
+
     # ── 悬挂改装等级 ──────────────────────────────────────────
     def list_upgrade_levels(self, car_id):
         rows = self.conn.execute(
@@ -328,8 +444,30 @@ class Fh6DB:
             c = self.conn.execute("SELECT PowertrainID FROM Data_Car WHERE Id=?", (car_id,)).fetchone()
             if c:
                 d = levels("List_UpgradeDrivetrainDifferential", "DrivetrainID", c["PowertrainID"], PART_LEVEL_NAMES["diff"])
-        out["diff"] = d
+        out["diff"] = self._diff_levels(car_id)
         return out
+
+    def _diff_levels(self, car_id):
+        """差速器等级: 车→List_UpgradeDrivetrain→DrivetrainID→差速器 (651/651 覆盖)"""
+        dt = self.conn.execute(
+            "SELECT DrivetrainID FROM List_UpgradeDrivetrain WHERE Ordinal=? AND IsStock=1 LIMIT 1",
+            (car_id,)).fetchone()
+        candidates = []
+        if dt:
+            candidates.append(dt["DrivetrainID"])
+        c = self.conn.execute("SELECT PowertrainID FROM Data_Car WHERE Id=?", (car_id,)).fetchone()
+        if c:
+            candidates.append(c["PowertrainID"])
+        candidates.append(car_id)
+        for did in candidates:
+            rows = self.conn.execute(
+                "SELECT DISTINCT Level, IsStock FROM List_UpgradeDrivetrainDifferential WHERE DrivetrainID=? ORDER BY Level",
+                (did,)).fetchall()
+            if rows:
+                return [(r["Level"], bool(r["IsStock"]),
+                         PART_LEVEL_NAMES["diff"].get(0 if r["IsStock"] else r["Level"], f"L{r['Level']}"))
+                        for r in rows]
+        return []
 
     # ── 滑块范围 (按部件等级, 默认原厂) ───────────────────────
     def load_ranges(self, car_id, part_levels=None):
@@ -346,7 +484,8 @@ class Fh6DB:
 
         # 悬挂 (弹簧/车高/阻尼/静态几何)
         row = pick("List_UpgradeSpringDamper", "Ordinal", car_id, part_levels.get("spring"))
-        out = {"spring_level": row["Level"] if row else None}
+        out = {"spring_level": row["Level"] if row else None,
+               "spring_display_scale": spring_display_scale(car_id)}
         if row:
             def phys(col):
                 return self.conn.execute(
@@ -355,8 +494,9 @@ class Fh6DB:
             f = phys("FrontSpringDamperPhysicsID")
             rr = phys("RearSpringDamperPhysicsID")
             if f and rr:
-                out["spring_range_f"] = [round(f["MinSpringRate"] * SPRING_DISPLAY_SCALE, 1), round(f["MaxSpringRate"] * SPRING_DISPLAY_SCALE, 1)]
-                out["spring_range_r"] = [round(rr["MinSpringRate"] * SPRING_DISPLAY_SCALE, 1), round(rr["MaxSpringRate"] * SPRING_DISPLAY_SCALE, 1)]
+                sc = out["spring_display_scale"]
+                out["spring_range_f"] = [round(f["MinSpringRate"] * sc, 1), round(f["MaxSpringRate"] * sc, 1)]
+                out["spring_range_r"] = [round(rr["MinSpringRate"] * sc, 1), round(rr["MaxSpringRate"] * sc, 1)]
                 out["rh_range_f"] = [round(f["MinRideHeight"] * 100.0, 1), round(f["MaxRideHeight"] * 100.0, 1)]   # m -> cm
                 out["rh_range_r"] = [round(rr["MinRideHeight"] * 100.0, 1), round(rr["MaxRideHeight"] * 100.0, 1)]
                 out["damper_range"] = [f["MinDampenReboundRate"], f["MaxDampenReboundRate"]]
@@ -382,18 +522,24 @@ class Fh6DB:
 
     # ── 差速器 (AWD 中央分配参考) ─────────────────────────────
     def load_differential(self, car_id):
+        """按正确关联取差速器: 车→List_UpgradeDrivetrain(原厂)→DrivetrainID→差速器升级"""
         def pick(rows):
-            # 优先非全零行 (原厂差速器可能锁止为 0 = 不可调)
             for r in rows:
                 if (r["RearLimitedSlipTorqueAccel"] > 0.01 or r["FrontLimitedSlipTorqueAccel"] > 0.01):
                     return r
             return rows[0] if rows else None
         d = None
-        rows = self.conn.execute(
-            "SELECT * FROM List_UpgradeDrivetrainDifferential WHERE DrivetrainID=? ORDER BY IsStock DESC, Level DESC",
-            (car_id,)).fetchall()
-        if rows:
-            d = pick(rows)
+        # 正确关联: List_UpgradeDrivetrain 原厂行
+        dt = self.conn.execute(
+            "SELECT DrivetrainID FROM List_UpgradeDrivetrain WHERE Ordinal=? AND IsStock=1 LIMIT 1",
+            (car_id,)).fetchone()
+        if dt:
+            rows = self.conn.execute(
+                "SELECT * FROM List_UpgradeDrivetrainDifferential WHERE DrivetrainID=? ORDER BY IsStock DESC, Level DESC",
+                (dt["DrivetrainID"],)).fetchall()
+            if rows:
+                d = pick(rows)
+        # 回退: PowertrainID / 车 ID
         if d is None:
             c = self.conn.execute("SELECT PowertrainID FROM Data_Car WHERE Id=?", (car_id,)).fetchone()
             if c:
@@ -402,6 +548,12 @@ class Fh6DB:
                     (c["PowertrainID"],)).fetchall()
                 if rows:
                     d = pick(rows)
+        if d is None:
+            rows = self.conn.execute(
+                "SELECT * FROM List_UpgradeDrivetrainDifferential WHERE DrivetrainID=? ORDER BY IsStock DESC, Level DESC",
+                (car_id,)).fetchall()
+            if rows:
+                d = pick(rows)
         if d:
             out = {"rear_torque_split": d["RearToqueSplit"]}
             for key, col in (("diff_rear_accel_max", "RearLimitedSlipTorqueAccel"),

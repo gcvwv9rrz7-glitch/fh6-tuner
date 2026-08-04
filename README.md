@@ -3,6 +3,8 @@
 Forza Horizon 6 vehicle tuning generator — powered by the real in-game physics database.
 Forza Horizon 6 车辆调校生成器 —— 基于真实车辆物理数据库。
 
+**Version / 版本: 1.1.0**
+
 ---
 
 ## Features / 功能
@@ -12,6 +14,9 @@ Forza Horizon 6 车辆调校生成器 —— 基于真实车辆物理数据库�
 - 引擎与部件: 引擎移植、凸轮轴/气门/涡轮/进排气/限流器等部件选择，自动联动扭矩曲线/红线/档位数
 - 调校计算: 弹簧/阻尼/防倾杆/几何/刹车/差速器/胎压全项输出，齿比由扭矩曲线功率交叉法反推
 - 实测校准: 跑一次直线反推功率极限，最高档断油时速精确匹配
+- 车身类型: 游戏真实 49 个车身类型（car_buckets.json，来自游戏本地化数据），
+  选择后自动估算轴距/轮距；载入车辆时使用数据库真实轴距/轮距
+- 车体套件: 支持多车体车辆（如宽体套件），切换后自动更新胎宽/轮距选项
 - 单位与游戏一致: 束角外正内负 / 弹簧 kgf/mm / 车高 cm / 差速器 0-100%
 
 **English**
@@ -37,6 +42,14 @@ python fh6_tuner.py --json car.json # CLI / 命令行
 Workflow / 使用流程: Search car -> Load (auto-fill params/ranges/curves) ->
 select engine & parts -> select part tiers (Street/Sport/Race) ->
 enter upgraded power -> generate tune -> copy into the game.
+
+---
+
+## Notes / 注意事项
+
+- 实测极速时请勿使用"安娜代驾"驾驶辅助——它有时会卡在某一速度，
+  导致数据失真（When measuring top speed, avoid using the Anna driver
+  assist — it may sometimes get stuck at a speed and distort the data）。
 
 ---
 

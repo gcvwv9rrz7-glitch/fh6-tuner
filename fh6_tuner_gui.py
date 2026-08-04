@@ -14,6 +14,7 @@ from fh6_tuner import DEFAULTS, generate_tune
 KW_TO_HP = 1.341  # 1 kW = 1.341 HP
 
 # 车身类型 -> 轴距/轮距估算值 (mm), 游戏内不显示这些数据, 按车型估算
+# 后备方案 (car_buckets.json 读取失败时使用)
 BODY_TYPES = {
     "紧凑型": {"wheelbase": 2500, "front_track": 1530, "rear_track": 1530},
     "轿车": {"wheelbase": 2750, "front_track": 1570, "rear_track": 1570},
@@ -23,12 +24,57 @@ BODY_TYPES = {
     "皮卡/越野": {"wheelbase": 3100, "front_track": 1620, "rear_track": 1620},
 }
 
+# 游戏真实车身类型 (CarBuckets.str, 49 个 bucket)
+# 载入车辆后轴距/轮距自动用数据库真实值, 此估算仅用于手动选择/未载入时
+BUCKETS = []
+BUCKET_EST = {}
+# 实测映射: {car_id: [bucket名...]} — 用户在游戏内实测校准 (car_bucket_map.json)
+BUCKET_MAP = {}
+
+
+def load_buckets(base_dir):
+    """加载 car_buckets.json (游戏 49 个车身类型) + car_bucket_map.json (实测映射)"""
+    global BUCKETS, BUCKET_EST, BUCKET_MAP
+    path = os.path.join(base_dir, "car_buckets.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            import json as _json
+            BUCKETS = _json.load(f)
+        BUCKET_EST = {b["name"]: (b["wheelbase"], b["front_track"], b["rear_track"])
+                      for b in BUCKETS if not b.get("hidden")}
+    except Exception:
+        BUCKETS, BUCKET_EST = [], {}
+    # 实测映射 (游戏内实测校准数据, 键为车辆 ID)
+    BUCKET_MAP = {}
+    try:
+        with open(os.path.join(base_dir, "car_bucket_map.json"), encoding="utf-8") as f:
+            import json as _json
+            BUCKET_MAP = {int(k): v for k, v in _json.load(f).items()}
+    except Exception:
+        pass
+    return bool(BUCKETS)
+
+
+def visible_bucket_names():
+    """GUI 下拉用的类型列表: 隐藏父类 + 同名去重 (游戏 UI 实际显示 37 个)"""
+    seen, out = set(), []
+    for b in BUCKETS:
+        if b.get("hidden"):
+            continue
+        n = b["name"]
+        if n not in seen:
+            seen.add(n)
+            out.append(n)
+    return out
+
 # ── 结果格式化 (复用 CLI 版逻辑, 输出为字符串) ─────────────────────────────
 def format_tune(tune, c):
     w = 26
     lines = []
     lines.append("=" * 66)
     lines.append(f"  {tune['车辆']}  调校方案  ({c['drive']} / {c['discipline']} / {c['power_hp']:.0f} HP / {c['mass_kg']:.0f} kg)")
+    if c.get("bucket_name"):
+        lines.append(f"  车身类型: {c['bucket_name']}")
     lines.append("=" * 66)
     s = tune["风格"]
     lines.append(f"\n风格: rotation {s['rotation']:+.1f} (愿入弯, 略转向过度) | aero {s['aero_balance']:+.1f} (最大抓地)")
@@ -63,6 +109,11 @@ def format_tune(tune, c):
     sec("刹车", [("前后平衡 (滑块直接填此值, 0后~100前)", tune["刹车"]["前后平衡(前%)"]),
                  ("制动压力 %", tune["刹车"]["制动压力%"])])
     lines.append("  提示: 高速车(350+)制动力不足时, 制动压力手动拉到 140-160%")
+    if "抓地分析" in tune:
+        ga = tune["抓地分析"]
+        sec("抓地分析", [("估算最大横向 G", ga["估算最大横向 G"]),
+                         ("前轴载荷占比(过弯)", ga["前轴载荷占比(过弯)"])])
+        lines.append(f"  {ga['说明']}")
     sec("差速器", [(k, v) for k, v in tune["差速器"].items()])
     tr = tune["传动"]
     sec("传动", [("终传比", tr["终传比"]),
@@ -125,8 +176,14 @@ class TunerApp:
             row=row, column=0, columnspan=2, sticky="w", padx=6, pady=(4, 2))
         row += 1
         ttk.Label(inner, text="数据库文件", width=18).grid(row=row, column=0, sticky="w", padx=6)
-        # 默认数据库路径 = 脚本所在目录 (发布版通用, 不再写死 C:\tuning)
-        _default_db = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fh6_db.sqlite")
+        # 默认数据库路径: exe 所在目录 (PyInstaller 下 __file__ 指向临时解压目录, 必须用 sys.executable)
+        if getattr(sys, "frozen", False):
+            _base_dir = os.path.dirname(sys.executable)
+        else:
+            _base_dir = os.path.dirname(os.path.abspath(__file__))
+        load_buckets(_base_dir)   # 游戏 49 个车身类型 (car_buckets.json)
+        self._suppress_body = False   # db_load 期间禁止车身类型联动覆盖轴距/轮距
+        _default_db = os.path.join(_base_dir, "fh6_db.sqlite")
         self.db_path_var = tk.StringVar(value=_default_db)
         ttk.Entry(inner, textvariable=self.db_path_var, width=24).grid(row=row, column=1, sticky="w", padx=6)
         row += 1
@@ -188,11 +245,33 @@ class TunerApp:
         ef.grid(row=row, column=1, sticky="w", padx=6)
         self.engine_combo.bind("<<ComboboxSelected>>", lambda e: self.apply_engine())
         row += 1
+        ttk.Label(inner, text="增压方式", width=18).grid(row=row, column=0, sticky="w", padx=6)
+        self.boost_var = tk.StringVar(value="自然吸气")
+        bf, self.boost_combo = fixed_combo(inner, self.boost_var)
+        bf.grid(row=row, column=1, sticky="w", padx=6)
+        self.boost_combo.bind("<<ComboboxSelected>>", lambda e: self.apply_boost())
+        row += 1
         self.part_vars = {}
         self.part_combos = {}
         self.part_data = {}
-        for label, key in [("限流器", "限流器"), ("凸轮轴", "凸轮轴"), ("气门", "气门"), ("单涡轮", "单涡轮"),
-                           ("双涡轮", "双涡轮"), ("机械增压", "机械增压"), ("离心增压", "离心增压"),
+        # 前翼/尾翼 (车身空力, 独立下拉)
+        ttk.Label(inner, text="前翼", width=18).grid(row=row, column=0, sticky="w", padx=6)
+        self.aero_f_var = tk.StringVar(value="原厂")
+        af, self.aero_f_combo = fixed_combo(inner, self.aero_f_var)
+        af.grid(row=row, column=1, sticky="w", padx=6)
+        self.aero_f_combo.bind("<<ComboboxSelected>>", lambda e: self.apply_aero_parts())
+        row += 1
+        ttk.Label(inner, text="尾翼", width=18).grid(row=row, column=0, sticky="w", padx=6)
+        self.aero_r_var = tk.StringVar(value="原厂")
+        ar, self.aero_r_combo = fixed_combo(inner, self.aero_r_var)
+        ar.grid(row=row, column=1, sticky="w", padx=6)
+        self.aero_r_combo.bind("<<ComboboxSelected>>", lambda e: self.apply_aero_parts())
+        row += 1
+        self._aero_parts = {"前翼": [], "尾翼": []}
+        for label, key in [("限流器", "限流器"), ("活塞/压缩比", "活塞/压缩比"), ("进气歧管", "进气歧管"),
+                           ("机油冷却", "机油冷却"), ("凸轮轴", "凸轮轴"), ("气门", "气门"),
+                           ("单涡轮", "单涡轮"), ("双涡轮", "双涡轮"), ("四涡轮", "四涡轮"),
+                           ("机械增压", "机械增压"), ("离心增压", "离心增压"),
                            ("中冷器", "中冷器"), ("进气系统", "进气系统"), ("排气系统", "排气系统"),
                            ("燃油系统", "燃油系统"), ("点火系统", "点火系统"), ("飞轮", "飞轮"),
                            ("排量", "排量"), ("离合器", "离合器"), ("变速箱", "变速箱")]:
@@ -215,6 +294,13 @@ class TunerApp:
         # ── 车身升级 (轮距/胎宽/轮毂, 游戏内"升级轮距"等) ──
         ttk.Label(inner, text="── 车身升级 (自动估算数值) ──", font=("Microsoft YaHei UI", 9, "bold")).grid(
             row=row, column=0, columnspan=2, sticky="w", padx=6, pady=(6, 2))
+        row += 1
+        ttk.Label(inner, text="车体", width=18).grid(row=row, column=0, sticky="w", padx=6)
+        self.body_var = tk.StringVar(value="原厂")
+        bf, self.body_combo = fixed_combo(inner, self.body_var)
+        bf.grid(row=row, column=1, sticky="w", padx=6)
+        self.body_combo.bind("<<ComboboxSelected>>", lambda e: self.apply_body())
+        self._bodies = []
         row += 1
         self.body_up_selected = {}
         self.body_up_combos = {}
@@ -264,14 +350,15 @@ class TunerApp:
         ttk.Label(inner, text="── 传动与引擎 ──", font=("Microsoft YaHei UI", 9, "bold")).grid(
             row=row, column=0, columnspan=2, sticky="w", padx=6, pady=(6, 2))
         row += 1
-        add("车身类型", "body_type", "跑车", combo=list(BODY_TYPES.keys()))
-        ttk.Label(inner, text="(用于估算轴距/轮距, 可再手动改)",
+        body_combo = visible_bucket_names() or list(BODY_TYPES.keys())
+        add("车身类型", "body_type", body_combo[0] if body_combo else "跑车", combo=body_combo)
+        ttk.Label(inner, text="(游戏真实分类, 用于估算轴距/轮距, 可再手动改)",
                   foreground="gray", font=("Microsoft YaHei UI", 8)).grid(
             row=row, column=0, columnspan=2, sticky="w", padx=6)
         row += 1
         add("档位数", "gears", DEFAULTS["gears"])
         add("断油转速 (rpm)", "redline_rpm", DEFAULTS["redline_rpm"])
-        add("红线区起点 (rpm)", "rev_zone_start", "")
+        add("红线区终点 (rpm)", "rev_zone_end", "")
         ttk.Label(inner, text="(断油转速=转速表断油点, 齿比按它算)",
                   foreground="gray", font=("Microsoft YaHei UI", 8)).grid(
             row=row, column=0, columnspan=2, sticky="w", padx=6)
@@ -399,12 +486,22 @@ class TunerApp:
             for k in ("Left", "Right", "Up", "Down", "Prior", "Next"):
                 self.root.bind(f"<{k}>", h, add="+")
 
-        # 车身类型 -> 自动估算轴距/轮距
+        # 车身类型 -> 自动估算轴距/轮距 (仅手动选择时; 载入车辆用 DB 真实值, 由 _suppress_body 保护)
         def on_body_change(*_a):
-            est = BODY_TYPES.get(self.vars["body_type"].get())
+            if getattr(self, "_suppress_body", False):
+                return
+            est = BUCKET_EST.get(self.vars["body_type"].get())
+            if est is None:
+                est = BODY_TYPES.get(self.vars["body_type"].get())
             if est:
-                for key, val in est.items():
-                    self.vars[key].set(str(val))
+                if isinstance(est, dict):
+                    for key, val in est.items():
+                        self.vars[key].set(str(val))
+                else:
+                    wb, ft, rt = est
+                    self.vars["wheelbase"].set(str(wb))
+                    self.vars["front_track"].set(str(ft))
+                    self.vars["rear_track"].set(str(rt))
         self.vars["body_type"].trace_add("write", on_body_change)
         on_body_change()
 
@@ -433,17 +530,54 @@ class TunerApp:
             self.canvas.xview_moveto(0)         # 防御: 永不横向偏移
         self.root.bind_all("<MouseWheel>", on_mousewheel)
 
-    # ── 车身类型自动判断 (按轴距+车重启发式) ──────────────────
+    # ── 车身类型自动判断 (启发式 -> 游戏 bucket 名, 实测校准后可精化) ──
+    BODY_LEGACY_TO_BUCKET = {
+        "紧凑型": "高性能掀背车",
+        "轿车": "轿车",
+        "跑车": "现代跑车",
+        "超级跑车": "现代超级跑车",
+        "SUV": "运动型多功能英雄车",
+        "皮卡/越野": "皮卡和四轮驱动车",
+    }
+
     def guess_body_type(self, wheelbase_mm, mass_kg):
         try:
             wb = float(wheelbase_mm); m = float(mass_kg)
         except (TypeError, ValueError):
-            return "跑车"
-        if wb <= 2500:
-            return "跑车" if m <= 1600 else "紧凑型"
-        if wb <= 2900:
-            return "跑车" if m <= 1500 else "轿车"
-        return "SUV" if m >= 2300 else "轿车"
+            legacy = "跑车"
+        else:
+            if wb <= 2500:
+                legacy = "跑车" if m <= 1600 else "紧凑型"
+            elif wb <= 2900:
+                legacy = "跑车" if m <= 1500 else "轿车"
+            else:
+                legacy = "SUV" if m >= 2300 else "轿车"
+        return self.BODY_LEGACY_TO_BUCKET.get(legacy, legacy)
+
+    def _guess_bucket(self, db, cid, car, body):
+        """车身类型三级查找: ①实测映射(car_id) ②车系规则(MediaName 去年份, 同款车不同年份共享)
+        ③启发式(轴距+车重)"""
+        # ① 精确实测
+        bt = (BUCKET_MAP.get(cid) or [None])[0]
+        if bt:
+            return bt
+        # ② 车系规则: 实测过的车系中, 同款车其他年份继承 (已实测验证零冲突)
+        try:
+            import re as _re
+            series = _re.sub(r"_\d{2}$", "", car["name"])
+            if not getattr(self, "_bucket_series", None):
+                self._bucket_series = {}
+                for _cid, _names in BUCKET_MAP.items():
+                    _r = db.conn.execute("SELECT MediaName FROM Data_Car WHERE Id=?", (_cid,)).fetchone()
+                    if _r:
+                        self._bucket_series.setdefault(_re.sub(r"_\d{2}$", "", _r[0]), _names)
+            bt = (self._bucket_series.get(series) or [None])[0]
+            if bt:
+                return bt
+        except Exception:
+            pass
+        # ③ 启发式
+        return self.guess_body_type(body["wheelbase_mm"], car["mass_kg"])
 
     # ── 事件 ──
     def db_search(self):
@@ -457,8 +591,8 @@ class TunerApp:
             if not cars:
                 self.db_status.config(text=f"未找到 \"{kw}\"")
                 return
-            for cid, name in cars[:30]:
-                self.db_list.insert("end", f"[{cid}] {name}")
+            for cid, mname, gname in cars[:30]:
+                self.db_list.insert("end", f"[{cid}] {gname}  ({mname})")
             self.db_status.config(text=f"找到 {len(cars)} 台, 显示前 30")
         except Exception as e:
             messagebox.showerror("数据库", f"无法读取数据库:\n{e}")
@@ -478,10 +612,13 @@ class TunerApp:
             if not car:
                 messagebox.showerror("载入", "车辆不存在")
                 return
+            # 显示游戏名 (car_names.json 映射)
+            game_name = db.car_names.get(car["name"], car["name"])
             # 填充基础参数
-            self.vars["name"].set(car["name"])
+            self.vars["name"].set(game_name)
             self.vars["mass_kg"].set(str(car["mass_kg"]))
             self.vars["power_kw"].set(str(car["power_kw"]))       # kW (游戏单位)
+            self._base_hp = car["power_hp"]                        # 原厂马力 (部件增益计算基准)
             self.vars["torque_nm"].set(str(car["torque_nm"]))
             self.vars["weight_dist_front"].set(str(car["weight_dist_front"]))
             self.vars["drive"].set(car["drive"])
@@ -502,7 +639,11 @@ class TunerApp:
                 self._tire_aspect = 35.0
             self.vars["gears"].set(str(car["gears"]))
             self.vars["redline_rpm"].set(str(car["redline_rpm"]))  # 含游戏断油 ×1.108
-            self.vars["top_speed_kmh"].set(str(car["top_speed_kmh"]))
+            # 极速留空: 由算法按改装后马力估算功率极限 (官方极速只是原厂参考)
+            self.vars["top_speed_kmh"].set("")
+            # 阻力系数 (极速估算用)
+            if car.get("body_drag"):
+                self._body_drag = car["body_drag"]
             # 空力 clamp
             self._aero_clamp_f = car["aero_clamp_f"]
             self._aero_clamp_r = car["aero_clamp_r"]
@@ -529,34 +670,40 @@ class TunerApp:
             d = db.load_differential(cid)
             if d:
                 self._db_diff = d
-            # 车身: 轴距/轮距自动 (DB 真实数据)
-            body = db.load_body(cid)
-            if body:
-                self.vars["wheelbase"].set(str(body["wheelbase_mm"]))
-                self.vars["front_track"].set(str(body["front_track_mm"]))
-                self.vars["rear_track"].set(str(body["rear_track_mm"]))
-                self._body = body
-                # 车身类型自动 (按轴距+车重)
-                bt = self.guess_body_type(body["wheelbase_mm"], car["mass_kg"])
+            # 车体 (原厂 + 套件; 全库 102 车有多车体, 如 C8 宽体 — 套件改变胎宽/轮距选项)
+            self._db = db
+            self._db_car_id = cid
+            self._bodies = db.list_car_bodies(cid)
+            if self._bodies:
+                names = [("原厂" if b["is_stock"] else f"车体 L{b['level']}") for b in self._bodies]
+                self.body_combo.config(values=names, state="readonly")
+                self.body_var.set(names[0])
+            else:
+                self._bodies = []
+                self.body_combo.config(values=["原厂"], state="disabled")
+                self.body_var.set("原厂")
+            self.apply_body()   # 按原厂车体填轴距/轮距 + 胎宽/轮距/轮毂升级选项
+            # 车身类型自动: 实测映射 -> 车系规则 -> 启发式 (基于原厂车体数据)
+            if getattr(self, "_body", None):
+                bt = self._guess_bucket(db, cid, car, self._body)
+                self._suppress_body = True
                 self.vars["body_type"].set(bt)
-            # 车身升级下拉 (轮距/胎宽/轮毂)
-            body_up = db.load_body_upgrades(cid)
-            self._body_upgrades = body_up
-            for key, label in (("前轮距", "前轮距升级"), ("后轮距", "后轮距升级"),
-                               ("前胎宽", "前胎宽升级"), ("后胎宽", "后胎宽升级"),
-                               ("前轮毂", "前轮毂升级"), ("后轮毂", "后轮毂升级")):
-                items = body_up.get(key) or []
-                self.body_up_vars[key] = items
-                cb = self.body_up_combos[key]
+                self._suppress_body = False
+            # 弹簧显示系数 (每车实测表 + 车重拟合)
+            self._spring_scale = r.get("spring_display_scale", 1.6667)
+            # 前翼/尾翼 (独立下拉, 固定空力=不可调)
+            self._aero_parts = db.load_body_parts(cid)
+            for key, var, combo in (("前翼", self.aero_f_var, self.aero_f_combo),
+                                    ("尾翼", self.aero_r_var, self.aero_r_combo)):
+                items = self._aero_parts.get(key) or []
                 if items:
-                    names = [it["name"] for it in items]
-                    cb.config(values=names, state="readonly")
-                    default = next((it["name"] for it in items if it["is_stock"]), names[0])
-                    self.body_up_selected[key].set(default)
+                    names = ["无"] + [it["name"] + (" (可调)" if it["adjustable"] else " (固定)") for it in items]
+                    combo.config(values=names, state="readonly")
+                    var.set(names[0])
                 else:
-                    cb.config(values=["无"], state="disabled")
-                    self.body_up_selected[key].set("无")
-            self.apply_body_upgrades()
+                    combo.config(values=["无"], state="readonly")
+                    var.set("无")
+            self.apply_aero_parts()
             # 引擎与部件
             self._engines = db.load_engine_swaps(cid)
             if self._engines:
@@ -574,8 +721,6 @@ class TunerApp:
                 self.engine_combo.config(values=["无"], state="disabled")
             self.db_status.config(text=f"已载入 {car['name']} ({car['power_hp']:.0f} HP / {car['mass_kg']:.0f} kg / {car['drive']})")
             # 部件等级下拉
-            self._db = db
-            self._db_car_id = cid
             pl = db.list_part_levels(cid)
             for key in self.part_level_vars:
                 levels = pl.get(key) or []
@@ -670,8 +815,50 @@ class TunerApp:
                     est_mass = base_car["mass_kg"] + eng["mass_diff"]
                     self.parts_status.config(
                         text=f"{eng['name']} | 质量参考 {est_mass:.0f}kg | 换引擎后请填游戏内实际马力")
+                # 增压方式
+                stock_boost, boost_opts = self._db.load_boost_options(eng["engine_id"])
+                available = [n for n, ok in boost_opts if ok]
+                self.boost_combo.config(values=available, state="readonly")
+                self.boost_var.set(stock_boost if stock_boost in available else (available[0] if available else "自然吸气"))
+                self.apply_boost()
                 self.apply_all_parts()
                 break
+
+    def apply_body(self, *_):
+        """按选中车体刷新: 轴距/轮距 (宽体套件轮距不同) + 胎宽/轮距/轮毂升级选项"""
+        if not getattr(self, "_db", None) or not getattr(self, "_bodies", None):
+            return
+        sel = self.body_var.get()
+        item = next((b for b in self._bodies
+                     if ("原厂" if b["is_stock"] else f"车体 L{b['level']}") == sel), None)
+        if item is None:
+            return
+        bid = item["car_body_id"]
+        # 轴距/轮距 (宽体 Data_CarBody 轮距更宽, 如 C8 宽体 1.91m -> 2.075m/2.145m)
+        body = self._db.load_body(self._db_car_id, bid)
+        if body:
+            self._body = body
+            self._suppress_body = True
+            self.vars["wheelbase"].set(str(body["wheelbase_mm"]))
+            self.vars["front_track"].set(str(body["front_track_mm"]))
+            self.vars["rear_track"].set(str(body["rear_track_mm"]))
+            self._suppress_body = False
+        # 升级选项 (宽体胎宽 7 档 vs 原厂 4 档)
+        body_up = self._db.load_body_upgrades(self._db_car_id, bid)
+        self._body_upgrades = body_up
+        for key in ("前轮距", "后轮距", "前胎宽", "后胎宽", "前轮毂", "后轮毂"):
+            items = body_up.get(key) or []
+            self.body_up_vars[key] = items
+            cb = self.body_up_combos[key]
+            if items:
+                names = [it["name"] for it in items]
+                cb.config(values=names, state="readonly")
+                default = next((it["name"] for it in items if it["is_stock"]), names[0])
+                self.body_up_selected[key].set(default)
+            else:
+                cb.config(values=["无"], state="disabled")
+                self.body_up_selected[key].set("无")
+        self.apply_body_upgrades()
 
     def apply_body_upgrades(self):
         """应用车身升级: 轮距/胎宽/轮毂 → 填对应输入框 + 重算驱动轮直径"""
@@ -710,6 +897,47 @@ class TunerApp:
         except (ValueError, KeyError):
             pass
 
+    def apply_boost(self):
+        """增压方式互斥: 选中类型启用, 其他增压类型置灰"""
+        if not getattr(self, "_parts", None):
+            return
+        boost_map = {"自然吸气": None, "单涡轮": "单涡轮", "双涡轮": "双涡轮",
+                     "四涡轮": "四涡轮", "机械增压": "机械增压", "离心增压": "离心增压"}
+        active = boost_map.get(self.boost_var.get())
+        for label in ("单涡轮", "双涡轮", "四涡轮", "机械增压", "离心增压"):
+            items = self.part_data.get(label) or []
+            cb = self.part_combos[label]
+            if active == label:
+                if items:
+                    cb.config(state="readonly")
+                else:
+                    cb.config(state="disabled")
+                    self.part_vars[label].set("无")
+            else:
+                # 非选中增压类型: 置灰 (游戏内互斥)
+                cb.config(state="disabled")
+                if items:
+                    self.part_vars[label].set("无")
+
+    def apply_aero_parts(self):
+        """前翼/尾翼选择: 设置可调标志 + 空力范围"""
+        if not getattr(self, "_aero_parts", None):
+            return
+        for key, var, flag in (("前翼", self.aero_f_var, "has_front_aero"),
+                               ("尾翼", self.aero_r_var, "has_rear_aero")):
+            sel = var.get().replace(" (可调)", "").replace(" (固定)", "")
+            adjustable = sel != "无"
+            setattr(self, "_" + flag, adjustable)
+            # 同步空力范围
+            for it in self._aero_parts.get(key, []):
+                if it["name"] == sel and adjustable:
+                    lo, hi = it["downforce"]
+                    rk = "aero_f" if key == "前翼" else "aero_r"
+                    if rk in self.range_vars:
+                        self.range_vars[rk][0].set(str(int(lo)))
+                        self.range_vars[rk][1].set(str(int(hi)))
+                    break
+
     def apply_part(self, changed_key=None):
         """应用当前全部部件选择 (凸轮轴曲线/红线、变速箱档位、缩放参考)"""
         self.apply_all_parts()
@@ -743,8 +971,10 @@ class TunerApp:
                 if it["name"] == var.get() and it.get("scale") and it["scale"] > 0:
                     scale *= it["scale"]
                     break
-        if scale != 1.0:
-            self.parts_status.config(text=f"{self.parts_status.cget('text')} | 部件马力增益 ×{scale:.2f}")
+        # 马力自动计算: 原厂马力 × 部件增益 (写入输入框, 可手动改)
+        base_hp = getattr(self, "_base_hp", None)
+        if base_hp:
+            self.vars["power_kw"].set(str(int(base_hp * scale / 1.341)))
 
     def _get_float(self, key, label):
         v = self.vars[key].get().strip()
@@ -760,6 +990,7 @@ class TunerApp:
         try:
             c = {}
             c["name"] = self.vars["name"].get().strip() or "My Car"
+            c["bucket_name"] = self.vars["body_type"].get()   # 游戏车身类型 (CarBuckets.str)
             c["mass_kg"] = self._get_float("mass_kg", "车重")
             kw = self._get_float("power_kw", "马力")
             c["power_hp"] = round(kw * KW_TO_HP, 1)          # kW → HP
@@ -811,6 +1042,9 @@ class TunerApp:
             td = getattr(self, "_tire_diameter", None)
             if td:
                 c["driven_wheel_diameter"] = td
+            # 前翼/尾翼可调标志 (固定空力 = 游戏内不可调 = 输出 0)
+            c["has_front_aero"] = bool(getattr(self, "_has_front_aero", False))
+            c["has_rear_aero"] = bool(getattr(self, "_has_rear_aero", False))
             c["suspension"] = "Standard"   # 悬挂类型下拉已取消 (越野悬挂由部件区选择)
             # 数据库加载的空力 clamp / 差速器参数
             if getattr(self, "_aero_clamp_f", 0):
@@ -838,6 +1072,8 @@ class TunerApp:
             ae_f = rng("aero_f") or core.RANGE["aero"]
             ae_r = rng("aero_r") or core.RANGE["aero"]
             c["spring_range_f"], c["spring_range_r"] = sr_f, sr_r
+            # 弹簧显示系数 (每车不同, 用户实测表 + 车重拟合)
+            c["spring_display_scale"] = getattr(self, "_spring_scale", 1.6667)
             c["rh_range_f"], c["rh_range_r"] = rh_f, rh_r
             c["arb_range_f"], c["arb_range_r"] = ar_f, ar_r
             c["damper_range"] = (min(reb_r[0], bmp_r[0]), max(reb_r[1], bmp_r[1]))
@@ -849,6 +1085,9 @@ class TunerApp:
                 c["torque_curve"] = (self._torque_curve[0], self._torque_curve[1])
             else:
                 c.pop("torque_curve", None)
+            # 阻力系数 (极速估算)
+            if getattr(self, "_body_drag", 0):
+                c["body_drag"] = self._body_drag
             rot = round(self.rot_var.get(), 2)
             aero = round(self.aero_var.get(), 2)
 

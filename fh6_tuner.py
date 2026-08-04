@@ -153,14 +153,64 @@ def rolling_resistance(tire_type):
             "Stock": 0.007, "Rally": 0.008, "Winter": 0.009, "Offroad": 0.011,
             "Drag": 0.005}.get(tire_type, 0.006)
 
+# 轮胎类型 -> 横向摩擦因子 (对应 DB TorqueFreeLatFrictionScale 相对基准 1.46)
+TIRE_GRIP_FACTOR = {
+    "Slick": 1.06, "SemiSlick": 1.04, "Sport": 1.00, "Street": 0.96,
+    "Rally": 0.88, "Offroad": 0.82, "Winter": 0.78, "Drag": 0.92, "Stock": 0.92,
+}
+
+def estimate_grip_g(c, rot=0.6, camber_f=-0.9, camber_r=-0.5):
+    """整体抓地模型: 估算最大横向 G (牵一发而动全身的核心)
+    G = Traction_Road(车体基准) × 轮胎摩擦 × 胎宽 × 外倾角 × 载荷转移平衡 × 下压力
+    """
+    g_base = c.get("traction_road", 0.7) * TIRE_GRIP_FACTOR.get(c.get("tire_type", "Sport"), 1.0)
+    # 胎宽: 越宽抓地越好但载荷分布更平 (DB WidthAffectFrictionScale 0.85-1.05)
+    avg_w = (c.get("tire_width_f", 260) + c.get("tire_width_r", 260)) / 2.0
+    width_f = 1.0 - max(0.0, (avg_w - 240.0)) * 0.0005   # 240mm 基准, 越宽增益递减
+    # 外倾角: 最优区间 -1.0~-1.5 前 / -0.5~-1.0 后, 偏离则抓地下降
+    cam_f_opt = 1.0 - min(0.10, abs(camber_f + 1.2) * 0.06)
+    cam_r_opt = 1.0 - min(0.10, abs(camber_r + 0.7) * 0.06)
+    # 载荷转移平衡: 前后轴同时达峰值时最优; rotation 表达前后刚度分配
+    # (前软后硬=愿入弯但后轴易甩; 前后均衡=最大综合抓地)
+    balance = 1.0 - abs(rot - 0.4) * 0.10   # rotation 0.4 附近综合抓地最优
+    # 下压力: 前后下压力增加抓地 (kg 下压力 -> 摩擦收益)
+    aero = (c.get("aero_f", 0) + c.get("aero_r", 0))
+    aero_gain = 1.0 + min(0.25, aero / 1500.0)
+    g = g_base * width_f * cam_f_opt * cam_r_opt * balance * aero_gain
+    # 前轴载荷占比 (参考输出): 静态 + 制动纵向转移
+    wd_f = effective_wt_dist(c) / 100.0
+    wb_m = max(c.get("wheelbase", 2700), 1500) / 1000.0
+    transfer_long = min(0.30, 1.0 * 0.55 / max(wb_m, 1.2))
+    front_share = wd_f + transfer_long * (1.0 - rot * 0.2)
+    return round(g, 2), round(front_share, 2)
+
 def estimate_top_speed_kmh(c):
-    """估算有效极速: 功率 vs 阻力 (车身 + 空力 + 滚阻)"""
-    cdA = 0.62  # 典型轿车 Cd*A 估算 (约 0.55-0.75)
-    aero = (c["aero_f"] if "aero_f" in c else 0) + (c["aero_r"] if "aero_r" in c else 0)
-    cdATotal = max(cdA + aero * 0.001787, 0.3)
+    """估算有效极速: 功率 vs 阻力 (车身 + 空力 + 滚阻)
+    优先用扭矩曲线积分求峰值功率 (更准), 否则用马力输入"""
+    # CdA: 优先 DB 阻力字段换算, 否则默认 0.62
+    cdA = c.get("cdA") or (0.55 + (c.get("body_drag") or 150) / 3000.0)
+    cdA = max(cdA, 0.30)
+    # 下压力增加阻力但远小于原系数: 300kg 下压力约 +0.12 m² (现实赛车量级)
+    aero = (c.get("aero_f") or 0) + (c.get("aero_r") or 0)
+    cdATotal = max(cdA + aero * 0.0004, 0.3)
     crr = rolling_resistance(c["tire_type"])
+    mass = c["mass_kg"]
+
+    # 扭矩曲线 -> 峰值功率 (P = T × ω); 改装后马力输入更大时优先马力
     power_w = c["power_hp"] * HP_TO_WATT
-    f_rr = crr * c["mass_kg"] * GRAVITY
+    tc = c.get("torque_curve")
+    if tc and len(tc) == 2 and tc[0] > 0 and tc[1]:
+        max_rpm, curve = tc
+        peak_power = 0.0
+        for i, tq in enumerate(curve):
+            rpm = max_rpm * i / (len(curve) - 1)
+            p = tq * rpm * 2 * math.pi / 60.0
+            if p > peak_power:
+                peak_power = p
+        if peak_power > 0:
+            power_w = max(power_w, peak_power)   # 原厂曲线 vs 改装后马力, 取大者
+
+    f_rr = crr * mass * GRAVITY
     v = (power_w / (0.5 * AIR_DENSITY * cdATotal)) ** (1.0 / 3.0)
     for _ in range(15):
         fv = 0.5 * AIR_DENSITY * cdATotal * v ** 3 + f_rr * v - power_w
@@ -518,8 +568,8 @@ def calc_diff(c, rot):
         # 转移量 Δ = a×h/wb (a=加速度, h=重心高估算, wb=轴距)
         wd_r_static = 1.0 - effective_wt_dist(c) / 100.0          # 静态后轴载荷占比
         wb_m = max(c["wheelbase"], 1500.0) / 1000.0               # 轴距 m
-        h_cg = 0.55                                               # 重心高估算 (轿车/跑车典型 0.5-0.6m)
-        a_g = min(1.2, 0.6 + ptw * 0.5)                           # 强加速 ~1g 级别 (马力越大加速度越高)
+        h_cg = 0.60                                               # 重心高估算 (实测校准: Giulia 71% / E63 65% 吻合)
+        a_g = min(1.30, 0.75 + ptw * 0.60)                        # 强加速载荷转移 (实测校准)
         transfer = a_g * h_cg / wb_m                              # 加速载荷后移量
         center = wd_r_static + transfer
         center += min(0.08, max(0.0, ptw - 0.3) * 0.04)           # 大马力略偏后 (牵引力需求)
@@ -612,8 +662,8 @@ def calc_gearing(c, top_speed, discipline="Road", fd_range=None, band=None, top_
       4. 1档红线速度校验: 太短(<30km/h 起步空转)或太长(>100km/h 起步无力)时微调 band
     """
     gears = int(c["gears"])
-    redline = c["redline_rpm"]           # 断油转速 (红线区上限, 用户填改装后实际断油转速)
-    rpm_shift = redline                    # 齿比/速度全部按断油转速计算 (不再×0.95)
+    redline = c["redline_rpm"]           # 红线区终点 (断油转速/红线区上限)
+    rpm_shift = redline * REV_LIMIT_FRACTION   # 算法保持原样 (×0.95 换挡点), 仅数值语义变化
     tire_d = c.get("driven_wheel_diameter") or (c["rim_diameter_r"] + 0.45 * 2)
     tire_circ = math.pi * tire_d * INCH_TO_M
     # 最高档目标速度优先级:
@@ -628,7 +678,7 @@ def calc_gearing(c, top_speed, discipline="Road", fd_range=None, band=None, top_
         gt_now = float(calib.get("gear_top_now") or 0.7)
         v_act = float(calib["v_actual"])
         rpm_act = float(calib.get("rpm_actual") or 0)
-        v_gear_now = rpm_shift * tire_circ * MS_TO_KMH / (60.0 * fd_now * max(gt_now, 0.1))
+        v_gear_now = redline * tire_circ * MS_TO_KMH / (60.0 * fd_now * max(gt_now, 0.1))   # 档位极限用红线(非换挡点)
         if rpm_act > 0 and rpm_act < redline * 0.97:
             # 实测未到红线(转速卡住): 实际极速 = 功率极限
             v_limit = v_act
@@ -695,7 +745,9 @@ def calc_gearing(c, top_speed, discipline="Road", fd_range=None, band=None, top_
     def fd_for(top_gear):
         return rpm_shift * tire_circ * MS_TO_KMH / (60.0 * max(top_gear, 0.1) * v_top)
 
-    # 最高档齿比在 [0.5, 1.0] 内搜索, 使 fd 落在游戏范围
+    # 最高档齿比按档位数自适应 (6档 0.72 基准, 档位越多最高档越疏):
+    #   6→0.72, 7→0.75, 8→0.78, 9→0.81, 10→0.84 (用户实测 9档约 0.81)
+    top_gear_start = clamp(0.72 + (gears - 6) * 0.03, 0.50, 1.00)
     tg_lo, tg_hi = 0.50, 1.00
     tg = clamp(top_gear_start, tg_lo, tg_hi)
     fd = fd_for(tg)
@@ -724,7 +776,7 @@ def calc_gearing(c, top_speed, discipline="Road", fd_range=None, band=None, top_
             tg = clamp(k_fd / fd, tg_lo, tg_hi)
         tg = clamp(tg, tg_lo, tg_hi)
 
-    # 1档红线速度校验, 微调 band (最多 12 轮)
+    # 1档校验: 红线速度合理 (30-100km/h) + 1档齿比不超游戏上限 (6.0), 微调 band
     for _ in range(12):
         ratios = [tg]
         for i in range(gears - 1):
@@ -732,16 +784,18 @@ def calc_gearing(c, top_speed, discipline="Road", fd_range=None, band=None, top_
         ratios.reverse()
         v1 = rpm_shift * tire_circ * MS_TO_KMH / (60.0 * fd * ratios[0])
         if v1 < 30.0 and band < 1.62:
-            band = min(band + 0.02, 1.62)   # 1档太短 -> 齿比疏一点
-        elif v1 > 100.0 and band > 1.28:
-            band = max(band - 0.02, 1.28)   # 1档太长 -> 齿比密一点
+            band = min(band + 0.02, 1.62)          # 1档太短 -> 齿比疏一点
+        elif v1 > 100.0 and band > 1.26:
+            band = max(band - 0.02, 1.26)          # 1档太长 -> 齿比密一点
+        elif ratios[0] > 6.0 and band > 1.26:
+            band = max(band - 0.02, 1.26)          # 1档齿比超游戏上限 -> 收紧 band
         else:
             break
 
     ratios = [round(r, 2) for r in ratios]
     speeds = [round(rpm_shift * tire_circ * MS_TO_KMH / (60.0 * fd * r)) for r in ratios]
     # 自动挡换挡点 ≈ 断油×0.95, 换挡后转速显示用
-    shift_rpm = int(rpm_shift * REV_LIMIT_FRACTION / band)
+    shift_rpm = int(rpm_shift / band)   # 换挡后转速 (rpm_shift 已含 ×0.95)
     return ratios, speeds, round(fd, 2), round(band, 3), shift_rpm, calib_note
 
 # ── 主流程 ──────────────────────────────────────────────────────────────────
@@ -782,10 +836,10 @@ def generate_tune(c, rot=0.6, aero_bal=-0.5):
             "前束角": -toe_f, "后束角": -toe_r, "主销后倾角": caster,   # 游戏: 外正内负 (正=外束/负=内束), 符号反转
         },
         "悬挂": {
-            "前弹簧 kgf/mm": round(spring_f * SPRING_DISPLAY_SCALE, 1),
-            "后弹簧 kgf/mm": round(spring_r * SPRING_DISPLAY_SCALE, 1),
-            "前弹簧 lb/in": round(spring_f * SPRING_DISPLAY_SCALE * NMM_TO_LBSIN),
-            "后弹簧 lb/in": round(spring_r * SPRING_DISPLAY_SCALE * NMM_TO_LBSIN),
+            "前弹簧 kgf/mm": round(spring_f * c.get("spring_display_scale", SPRING_DISPLAY_SCALE), 1),
+            "后弹簧 kgf/mm": round(spring_r * c.get("spring_display_scale", SPRING_DISPLAY_SCALE), 1),
+            "前弹簧 lb/in": round(spring_f * c.get("spring_display_scale", SPRING_DISPLAY_SCALE) * NMM_TO_LBSIN),
+            "后弹簧 lb/in": round(spring_r * c.get("spring_display_scale", SPRING_DISPLAY_SCALE) * NMM_TO_LBSIN),
             "前固有频率 Hz": round(hz_f, 2), "后固有频率 Hz": round(hz_r, 2),
             "前车高 cm": rh_f, "后车高 cm": rh_r,
             "前回弹": reb_f, "后回弹": reb_r, "前压缩": bmp_f, "后压缩": bmp_r,
@@ -797,6 +851,16 @@ def generate_tune(c, rot=0.6, aero_bal=-0.5):
         "传动": {"终传比": fd, "档位齿比": ratios, "各档极速 km/h": speeds,
                   "目标极速 km/h": top_speed, "齿比间距": band, "换挡后转速 rpm": shift_rpm,
                   "速度依据": calib_note},
+    }
+    # 整体抓地分析 (牵一发而动全身: 悬挂/几何/空力/轮胎共同决定 G 值)
+    g_est, front_share = estimate_grip_g(c, rot=rot, camber_f=cam_f, camber_r=cam_r)
+    tune["抓地分析"] = {
+        "估算最大横向 G": g_est,
+        "前轴载荷占比(过弯)": front_share,
+        "说明": ("G 值 = 车体抓地 × 轮胎 × 胎宽 × 外倾角 × 载荷平衡 × 下压力。"
+                 "前轴占比过高=转向不足风险, 过低=甩尾风险; "
+                 "防倾杆/弹簧前后比控制转移分配, 车高控制转移量, "
+                 "差速器影响出弯牵引(G 越高出弯越快, 密齿比收益越大)。"),
     }
     if c["drive"] == "AWD":
         tune["差速器"] = {"前加速锁止%": diff[2], "前减速锁止%": diff[3],
